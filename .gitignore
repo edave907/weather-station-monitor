@@ -66,6 +66,9 @@ Thumbs.db
 # Claude Code settings (project-specific)
 .claude/
 
+# direnv
+.envrc
+
 # Temporary files
 *.tmp
 *.bak
