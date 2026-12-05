@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart weather_gui.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user restart weather_gui.service

@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly restart of weather GUI to bound resource accumulation
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+Unit=weather_gui-restart.service
+
+[Install]
+WantedBy=timers.target
