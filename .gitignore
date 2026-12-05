@@ -84,3 +84,12 @@ plots/
 demo_plots/
 test_plots/
 *_plots/
+
+# Generated outputs (plots, chart exports, data dumps, screenshots)
+*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9].png
+weather_chart_*.pdf
+irradiance_*.csv
+virtual_obs_*.png
+palmer_validation_test_results.png
+*_scrot.png
+nohup.out
