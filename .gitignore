@@ -93,3 +93,9 @@ virtual_obs_*.png
 palmer_validation_test_results.png
 *_scrot.png
 nohup.out
+
+# Local data and generated output (moved here 2026-12-05 migration)
+data/
+output/
+# Calibrator writes its optimized result to the cwd (repo root)
+/weather_station_calibration_*.json

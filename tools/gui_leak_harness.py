@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Accelerated leak harness for weather_gui_tk.py.
+"""Accelerated leak harness for gui/app.py (Tkinter GUI).
 
 Usage: TM_FRAMES=0 xvfb-run -a .venv/bin/python tools/gui_leak_harness.py --mode threaded --iters 500
 (TM_FRAMES=N enables tracemalloc with N frames; FH=secs dumps stacks periodically.)
@@ -14,7 +14,7 @@ import argparse, gc, os, sys, threading, tracemalloc, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
-import weather_gui_tk as wg
+from gui import app as wg
 
 p = argparse.ArgumentParser()
 p.add_argument("--mode", choices=["threaded", "sync"], default="threaded")
@@ -22,6 +22,8 @@ p.add_argument("--iters", type=int, default=600)
 p.add_argument("--interval-ms", type=int, default=150)
 p.add_argument("--range", default="1 Hour")
 p.add_argument("--every", type=int, default=50)
+p.add_argument("--db", default="/deepsink1/weatherstation/data/weather_data.db",
+               help="DB to read; prefer a snapshot (reads of the live DB can make weather-daemon drop inserts)")
 a = p.parse_args()
 
 def rss_mb():
@@ -33,7 +35,7 @@ def rss_mb():
 import faulthandler; faulthandler.dump_traceback_later(int(os.environ.get("FH", "0")) or 10**6, repeat=True)
 TM = int(os.environ.get("TM_FRAMES", "10"))
 if TM: tracemalloc.start(TM)
-app = wg.WeatherGUI("/deepsink1/weatherstation/data/weather_data.db")
+app = wg.WeatherGUI(a.db)
 app.running = False            # stop the 30 s worker; we drive refreshes ourselves
 app.time_range_var.set(a.range)
 app.selected_charts = ["Temperature", "Humidity", "Pressure"]

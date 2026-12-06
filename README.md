@@ -1,61 +1,42 @@
 1. This project is very experimental, incomplete, and doesn't work correctly a lot of the time.  caveat emptor!
-2. the GTK GUI probably will not work for you.  Use the TKinter GUI instead.
+2. The legacy GTK GUI and console mode were retired (see `docs/archive/legacy/`). Use the Tkinter GUI.
 
 # Weather Station Monitor
 
-A Python application that subscribes to MQTT weather data, stores it in a SQLite database, and displays real-time data using either Tkinter GUI or console interface.
+A Python application that subscribes to MQTT weather data, stores it in a SQLite database, and displays it in a Tkinter GUI, with magnetometer and virtual-observatory analysis tools.
 
 ## Features
 
 - **MQTT Integration**: Subscribes to weather station topics on localhost
 - **Database Storage**: Stores weather and magnetic flux sensor data in SQLite
 - **Real-time Display**: Shows current weather conditions with automatic updates
-- **Dual Interface**: GTK GUI or console-based display
+- **Tkinter GUI**: charts, historical ranges, calibration UI
 - **Flexible Configuration**: Configurable MQTT broker and database settings
 
 ## Quick Start
 
-1. **Install Dependencies**:
-   ```bash
-   # Activate virtual environment
-   source venv/bin/activate
-
-   # Install Python packages
-   pip install -r requirements.txt
-   ```
-
-2. **Run the Application**:
-   ```bash
-   # Console mode (always works)
-   python main.py --console
-
-   # GTK GUI mode (if GTK available)
-   python main.py
-   ```
-
-3. **Test Components**:
-   ```bash
-   python test_components.py
-   ```
-
-## GUI Options
-
-### Option 1: Tkinter GUI (Recommended)
-
-Tkinter is included with Python and requires no system dependencies:
+All commands run from the repo root (modules use `python -m`; `config/` and
+`weather_station_calibration.json` are resolved relative to the working directory).
 
 ```bash
-# Run Tkinter GUI (works with virtual environment)
-python weather_gui_tk.py
+# Environment (isolated venv, hashed lock)
+python3.12 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements.lock
+.venv/bin/pip install -r requirements-dev.txt      # pytest, py-spy
+source .venv/bin/activate                            # or direnv via .envrc
 
-# Or use the launcher script
-python run_gui_tk.py
+# GUI
+python -m gui                                        # production DB (read-only)
+python -m gui --db /path/to/weather.db
 
-# Specify custom database
-python weather_gui_tk.py --db /path/to/weather.db
+# Tests (temp DBs; the production DB is blocked by tests/conftest.py)
+pytest
+pytest --run-integration                             # + live MQTT broker test
 ```
 
-**Tkinter GUI Features:**
+## Tkinter GUI
+
+**Features:**
 - Real-time weather data display
 - Interactive charts (temperature, humidity, pressure)
 - Auto-refresh every 30 seconds
@@ -66,29 +47,7 @@ python weather_gui_tk.py --db /path/to/weather.db
 - Database statistics
 - Completely decoupled from backend
 
-### Option 2: GTK GUI (Advanced)
-
-Note: The Development of the GTK GUI components are paused and untested for now pending my fixing the GTK package on my system.  
-
-For GTK interface with system Python:
-
-```bash
-# Install GTK system dependencies
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0
-
-# Install packages for system Python 3.11
-/usr/bin/python3.11 -m pip install --user paho-mqtt matplotlib numpy
-
-# Run GTK GUI
-/usr/bin/python3.11 run_gui.py
-```
-
-### Option 3: Console Mode
-
-```bash
-# Real-time console display
-python main.py --console
-```
+Managed as a systemd user service (`deploy/gui/`): `systemctl --user start weather_gui`.
 
 ## Historical Data Analysis
 
@@ -105,175 +64,24 @@ The Tkinter GUI includes powerful date range selection for viewing historical da
 - **Smart formatting** - charts automatically adapt to time span
 - **Validation** - prevents invalid date ranges
 
-### Usage Examples
-```bash
-# View data from yesterday 9 AM to 5 PM
-1. Check "Use custom range"
-2. Set From: 2025-10-02 09:00
-3. Set To: 2025-10-02 17:00
-4. Click "Apply Range"
+### Daemon
 
-# Analyze last week's weather patterns
-1. Use Quick Range: "7 Days"
-2. Charts update automatically
-
-# Compare specific dates
-1. Enable custom range
-2. Select start/end dates with calendar
-3. Fine-tune with time fields
-```
-
-## Performance Optimizations
-
-The weather station GUI includes advanced performance optimizations for handling large datasets:
-
-### Intelligent Data Sampling
-- **Automatic Sampling**: Large time ranges automatically use data sampling to maintain responsiveness
-- **Smart Limits**: Maximum 2000 data points per chart for optimal performance
-- **Time-based Scaling**: Sample interval adjusts based on estimated data points (5-second MQTT intervals)
-
-### Background Processing
-- **Non-blocking UI**: Chart updates run in background threads
-- **Progressive Loading**: Quick operations (current weather, statistics) load immediately
-- **Status Indicators**: Real-time feedback during chart generation ("Loading charts...")
-
-### Data Caching
-- **30-second Cache**: Recent chart data cached to avoid redundant database queries
-- **Smart Invalidation**: Cache invalidated for custom date ranges
-- **Memory Efficient**: Only caches data for current time range
-
-### Database Optimizations
-- **Query Sampling**: SQL-level row sampling using `ROW_NUMBER()` for large datasets
-- **Indexed Queries**: Optimized database queries with proper indexing
-- **Pagination Support**: Optional query limits for very large datasets
-
-**Performance Benefits:**
-- Large date ranges (>30 minutes): **10-50x faster** due to intelligent sampling
-- GUI responsiveness: **No freezing** during refresh operations
-- Memory usage: **Reduced** by limiting data points to 2000 maximum
-- Repeat operations: **Up to 90% faster** due to caching
-
-## Magnetic Flux 3D Visualization
-
-The project includes a specialized utility for 3D visualization of magnetic flux data with **automatic calibration integration**:
+The collector daemon is `station/daemon.py`:
 
 ```bash
-# Interactive 3D plots of last 24 hours (calibrated data)
-python magnetic_flux_3d_plotter.py --hours 24
-
-# Save all plot types for specific time range
-python magnetic_flux_3d_plotter.py --start "2025-10-03 10:00" --end "2025-10-03 18:00" --save
-
-# High-quality PDF plots
-python magnetic_flux_3d_plotter.py --hours 6 --save --format pdf --output-dir plots/
-
-# 2D polar plot of XY plane magnetic field
-python magnetic_flux_3d_plotter.py --hours 12 --plots polar
-
-# Run examples script
-./examples_magnetic_flux.sh
+python -m station.daemon --help
+# Foreground test against a scratch DB (never point a second writer at production)
+python -m station.daemon --db /tmp/test.db --log /tmp/d.log --pid /tmp/d.pid
 ```
 
-**Key Features:**
-- **Automatic Calibration**: Uses same calibration values as main GUI from `weather_station_calibration.json`
-- **NIST SP 330 Compliance**: Converts HMC5883L raw LSb values to Tesla units
-- **HMC5883L Integration**: Based on official Honeywell datasheet (9.174e-8 T/LSb default)
-- **Performance Optimized**: Intelligent data sampling for large time ranges
-
-### Magnetic Flux Plot Types
-
-- **3D Vector Plot**: Magnetic field vectors in 3D space with time coloring (NIST SP 330 calibrated)
-- **Magnitude vs Time**: Field strength and component analysis over time with statistics
-- **Direction Analysis**: Declination, inclination, and horizontal/vertical components
-- **3D Trajectory**: Path of magnetic field vector through 3D space
-- **2D Polar Plot**: XY plane magnetic field in compass coordinates with 4-panel analysis
-  - Polar scatter plot with time-based coloring
-  - Compass orientation (North at top, clockwise angles)
-  - Magnitude vs angle analysis
-  - Statistical summaries for horizontal field components
-
-### Magnetic Field Statistics
-
-The utility provides detailed statistics including:
-- Component means and standard deviations (X, Y, Z in μT) - calibrated values
-- Magnetic declination and inclination angles
-- Field magnitude analysis with statistical bounds
-- Earth's magnetic field context (typical ~50 μT)
-- HMC5883L sensor range validation
-
-## Usage Examples
+**Production** runs as the system service `weather-daemon` from a deployed copy in
+`/opt/weatherstation` (see `deploy/daemon/INSTALL.md`):
 
 ```bash
-# Start Tkinter GUI
-python weather_gui_tk.py
-
-# Start daemon mode
-python main.py --daemon
-
-# Start console mode
-python main.py --console
-
-# Run in daemon mode (background, console logging)
-python main.py --daemon
-
-# Daemon mode with verbose logging
-python main.py --daemon --verbose
-
-# Silent daemon mode (no console output, file logging only)
-python main.py --daemon --silent
-
-# Connect to remote MQTT broker
-python main.py --host 192.168.1.100 --port 1883
-
-# Use custom database and log files
-python main.py --daemon --db /path/to/custom.db --log /path/to/daemon.log
-
-# Show help
-python main.py --help
+sudo systemctl status weather-daemon
+journalctl -u weather-daemon -f
+tail -f /opt/weatherstation/logs/weather_daemon.log
 ```
-
-## Daemon Mode
-
-For long-term data collection without any display interface:
-
-```bash
-# Run daemon in foreground with console output (testing)
-python main.py --daemon
-
-# Run silent daemon in background (production)
-nohup python main.py --daemon --silent > /dev/null 2>&1 &
-
-# Or use the silent flag for truly background operation
-python main.py --daemon --silent
-
-# Check daemon logs
-tail -f weather_daemon.log
-
-# Kill background daemon
-pkill -f "python main.py --daemon"
-```
-
-### Systemd Service (Recommended)
-
-For automatic startup and management:
-
-1. **Copy service file**:
-   ```bash
-   sudo cp systemd/weather-daemon.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   ```
-
-2. **Enable and start service**:
-   ```bash
-   sudo systemctl enable weather-daemon
-   sudo systemctl start weather-daemon
-   ```
-
-3. **Check service status**:
-   ```bash
-   sudo systemctl status weather-daemon
-   journalctl -u weather-daemon -f
-   ```
 
 ### Daemon Features
 
@@ -281,30 +89,8 @@ For automatic startup and management:
 - **Automatic Reconnection**: Handles MQTT connection failures
 - **Statistics Logging**: Periodic status reports every 5 minutes
 - **Graceful Shutdown**: Proper cleanup on SIGTERM/SIGINT
-- **File Logging**: All activity logged to `weather_daemon.log`
-- **Log Rotation**: Built-in support for logrotate integration
+- **Log Rotation**: reopens its log on SIGUSR1 (`deploy/daemon/README-logrotate.md`)
 - **PID Management**: Creates PID file for process management
-
-### Log Rotation Setup
-
-To prevent log files from growing too large:
-
-```bash
-# Install logrotate configuration
-./setup_logrotate.sh
-
-# Manual log rotation (for testing)
-sudo logrotate -f /etc/logrotate.d/weather-daemon
-
-# Check logrotate status
-sudo cat /var/lib/logrotate/status | grep weather
-```
-
-**Log Rotation Features:**
-- Daily rotation
-- Keep 30 days of compressed logs
-- Signal daemon to reopen log file (USR1)
-- Graceful handling of missing log files
 
 ## Data Sources
 
@@ -339,20 +125,28 @@ The application subscribes to these MQTT topics:
 
 ## File Structure
 
-- `main.py` - Main application entry point
-- `database.py` - SQLite database interface
-- `mqtt_subscriber.py` - MQTT client for data collection
-- `weather_gui.py` - GTK GUI and console display
-- `test_components.py` - Component testing script
-- `requirements.txt` - Python dependencies
-- `CLAUDE.md` - Development guidance
+```
+station/              ingest: database.py, mqtt_subscriber.py, daemon.py
+gui/                  Tkinter GUI (python -m gui)
+magnetics/            3D/polar flux plots, USGS comparison, coordinate calibrator, USGS importer
+virtual_observatory/  spatial interpolation of USGS observatories + plotters (README.md inside)
+tools/                db_metrics.py, gui_leak_harness.py, validation runners
+scripts/              example shell scripts, weathersub.sh
+tests/                pytest; conftest.py isolates tests from the production DB
+config/               virtual-observatory and calibration JSON
+deploy/daemon/        production systemd unit, logrotate, INSTALL.md
+deploy/gui/           systemd user units for the GUI (MemoryMax, nightly restart)
+docs/                 plans/, findings/, runbooks/, reference/, papers/, notes/, archive/
+data/, output/        local, gitignored (dev DBs, plots, exports)
+```
+
+Project history: `ENGINEERING_LOG.md`. Open work: `TODO.md`.
 
 ## Requirements
 
-- Python 3.12+
-- MQTT broker running on localhost (e.g., Mosquitto)
-- SQLite (included with Python)
-- Optional: GTK 3.0 for graphical interface
+- Python 3.12
+- MQTT broker on localhost (Mosquitto)
+- Tk (`python3-tk`) for the GUI; `xvfb-run` for headless GUI tools
 
 ## Measurement Standards and Units
 
