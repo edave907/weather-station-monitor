@@ -10,7 +10,7 @@ import signal
 import sys
 import time
 from datetime import datetime
-from typing import Dict
+from typing import Dict, Optional
 
 from station.database import WeatherDatabase
 from station.mqtt_subscriber import WeatherMQTTSubscriber
@@ -20,21 +20,24 @@ class WeatherDaemon:
     """Daemon for background weather data collection."""
 
     def __init__(self, host: str = "localhost", port: int = 1883, db_path: str = "/deepsink1/weatherstation/data/weather_data.db",
-                 log_file: str = "weather_daemon.log", silent: bool = False, pid_file: str = "weather_daemon.pid"):
+                 log_file: str = "weather_daemon.log", silent: bool = False, pid_file: str = "weather_daemon.pid",
+                 client_id: Optional[str] = None, verbose: bool = False):
         self.host = host
         self.port = port
         self.db_path = db_path
         self.log_file = log_file
         self.pid_file = pid_file
         self.silent = silent
+        self.log_level = logging.DEBUG if verbose else logging.INFO
         self.running = False
+        self._reopen_log = False
 
         # Set up logging
         self.setup_logging(silent)
 
         # Initialize components
         self.database = WeatherDatabase(db_path)
-        self.mqtt_subscriber = WeatherMQTTSubscriber(host, port, db_path)
+        self.mqtt_subscriber = WeatherMQTTSubscriber(host, port, db_path, client_id=client_id)
         self.mqtt_subscriber.set_data_callback(self.on_data_received)
 
         # Statistics tracking
@@ -50,18 +53,24 @@ class WeatherDaemon:
         signal.signal(signal.SIGUSR1, self.reopen_log_file)  # For log rotation
 
     def setup_logging(self, silent: bool = False):
-        """Configure logging for daemon mode."""
-        handlers = [logging.FileHandler(self.log_file)]
+        """Configure the root logger for daemon mode.
+
+        WatchedFileHandler reopens the log by itself when logrotate renames it, so
+        rotation works with or without the SIGUSR1 from postrotate. force=True
+        replaces existing root handlers; without it a second basicConfig() call is
+        a no-op (the cause of the 2026-11-05 failed reopen).
+        """
+        handlers: list[logging.Handler] = [logging.handlers.WatchedFileHandler(self.log_file)]
 
         # Add console output unless silent mode is requested
         if not silent:
             handlers.append(logging.StreamHandler(sys.stdout))
 
-        # Configure root logger
         logging.basicConfig(
-            level=logging.INFO,
+            level=self.log_level,
             format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-            handlers=handlers
+            handlers=handlers,
+            force=True,
         )
         self.logger = logging.getLogger(__name__)
 
@@ -72,7 +81,7 @@ class WeatherDaemon:
         if "weathermeters" in topic:
             self.weather_messages += 1
             self.last_weather_time = current_time
-            self.logger.info(f"Weather data received: temp={data.get('temperature', 'N/A')}°C, "
+            self.logger.debug(f"Weather data received: temp={data.get('temperature', 'N/A')}°C, "
                            f"humidity={data.get('humidity', 'N/A')}%, "
                            f"pressure={data.get('pressure', 'N/A')}hPa")
         elif "magneticfluxsensor" in topic:
@@ -87,17 +96,17 @@ class WeatherDaemon:
         self.stop()
 
     def reopen_log_file(self, signum, frame):
-        """Handle USR1 signal to reopen log file for rotation."""
-        self.logger.info("Received USR1 signal, reopening log file...")
+        """Handle USR1 (logrotate postrotate): defer the reopen to the main loop.
 
-        # Close existing handlers
-        for handler in self.logger.handlers[:]:
-            handler.close()
-            self.logger.removeHandler(handler)
+        Reconfiguring logging inside a signal handler can interrupt an in-progress
+        emit on the main thread, so only set a flag here.
+        """
+        self._reopen_log = True
 
-        # Recreate logging setup
+    def _do_reopen_log(self):
+        self._reopen_log = False
         self.setup_logging(self.silent)
-        self.logger.info("Log file reopened successfully")
+        self.logger.info(f"Log file reopened (SIGUSR1): {self.log_file}")
 
     def log_statistics(self):
         """Log daemon statistics."""
@@ -105,7 +114,9 @@ class WeatherDaemon:
             uptime = datetime.now() - self.start_time
             self.logger.info(f"Daemon statistics - Uptime: {uptime}, "
                            f"Weather messages: {self.weather_messages}, "
-                           f"Flux messages: {self.flux_messages}")
+                           f"Flux messages: {self.flux_messages}, "
+                           f"DB lock retries: {self.mqtt_subscriber.database.write_retries}, "
+                           f"DB writes dropped: {self.mqtt_subscriber.database.write_failures}")
 
             if self.last_weather_time:
                 time_since_weather = datetime.now() - self.last_weather_time
@@ -140,6 +151,8 @@ class WeatherDaemon:
         self.logger.info(f"Database: {self.db_path}")
         self.logger.info(f"Log file: {self.log_file}")
         self.logger.info(f"PID file: {self.pid_file}")
+        self.logger.info(f"MQTT client id: {self.mqtt_subscriber.client_id} "
+                         f"(persistent session: {self.mqtt_subscriber.persistent})")
 
         try:
             # Write PID file
@@ -157,6 +170,9 @@ class WeatherDaemon:
             while self.running:
                 time.sleep(1)
 
+                if self._reopen_log:
+                    self._do_reopen_log()
+
                 # Log statistics every 5 minutes (300 seconds)
                 stats_counter += 1
                 if stats_counter >= 300:
@@ -164,7 +180,7 @@ class WeatherDaemon:
                     stats_counter = 0
 
                 # Check if MQTT connection is still alive
-                if not self.mqtt_subscriber.is_connected():
+                if self.running and not self.mqtt_subscriber.is_connected():
                     self.logger.warning("MQTT connection lost, attempting to reconnect...")
                     try:
                         self.mqtt_subscriber.start()
@@ -228,19 +244,19 @@ def main():
                         help="Log file path (default: weather_daemon.log)")
     parser.add_argument("--pid", default="weather_daemon.pid",
                         help="PID file path (default: weather_daemon.pid)")
+    parser.add_argument("--client-id", default=None,
+                        help="fixed MQTT client id: enables a persistent session so the broker "
+                             "queues messages across restarts. Production only; one process per id. "
+                             "Default: random id, clean session")
     parser.add_argument("--verbose", "-v", action="store_true",
-                        help="Enable verbose logging")
+                        help="Enable verbose logging (per-message DEBUG lines)")
     parser.add_argument("--silent", "-s", action="store_true",
                         help="Silent mode - no console output, only file logging")
 
     args = parser.parse_args()
 
-    # Adjust log level if verbose
-    if args.verbose:
-        logging.getLogger().setLevel(logging.DEBUG)
-
-    # Create and start daemon
-    daemon = WeatherDaemon(args.host, args.port, args.db, args.log, args.silent, args.pid)
+    daemon = WeatherDaemon(args.host, args.port, args.db, args.log, args.silent, args.pid,
+                           client_id=args.client_id, verbose=args.verbose)
 
     try:
         daemon.start()

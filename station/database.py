@@ -1,10 +1,21 @@
 """
 Database interface for weather station data storage and retrieval.
 """
+import logging
 import sqlite3
-import json
+import time
+from contextlib import closing
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+# Writes wait up to WRITE_TIMEOUT s for a lock, then retry. Worst case per insert is
+# about WRITE_RETRIES * WRITE_TIMEOUT + backoff (~33 s), which stays inside the MQTT
+# keepalive window (broker drops the client after 1.5 * 60 s without a ping).
+WRITE_TIMEOUT = 10.0
+WRITE_RETRIES = 3
+RETRY_BACKOFF = 1.0
 
 
 class WeatherDatabase:
@@ -12,6 +23,8 @@ class WeatherDatabase:
 
     def __init__(self, db_path: str = "/deepsink1/weatherstation/data/weather_data.db"):
         self.db_path = db_path
+        self.write_retries = 0      # lock waits that needed another attempt
+        self.write_failures = 0     # inserts dropped after all retries
         self.init_database()
 
     def init_database(self) -> None:
@@ -54,37 +67,47 @@ class WeatherDatabase:
 
             conn.commit()
 
+    def _write(self, sql: str, params: Tuple) -> None:
+        """Execute one INSERT, retrying when the database is locked by a reader."""
+        for attempt in range(1, WRITE_RETRIES + 1):
+            try:
+                with closing(sqlite3.connect(self.db_path, timeout=WRITE_TIMEOUT)) as conn:
+                    with conn:                      # commit, or roll back on error
+                        conn.execute(sql, params)
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) and "busy" not in str(e):
+                    raise
+                if attempt == WRITE_RETRIES:
+                    self.write_failures += 1
+                    raise
+                self.write_retries += 1
+                logger.warning(f"database locked (attempt {attempt}/{WRITE_RETRIES}), retrying")
+                time.sleep(RETRY_BACKOFF * attempt)
+
     def insert_weather_data(self, data: Dict) -> None:
         """Insert weather data into the database."""
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-                INSERT INTO weather_data
-                (timestamp, sample_interval, temperature, humidity, pressure,
-                 irradiance, wind_direction, rain_gauge_count, anemometer_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                data.get('utc'),
-                data.get('sampleinterval'),
-                data.get('temperature'),
-                data.get('humidity'),
-                data.get('pressure'),
-                data.get('irradiance'),
-                data.get('winddirectionsensor'),
-                data.get('raingaugecount'),
-                data.get('anemometercount')
-            ))
-            conn.commit()
+        self._write("""
+            INSERT INTO weather_data
+            (timestamp, sample_interval, temperature, humidity, pressure,
+             irradiance, wind_direction, rain_gauge_count, anemometer_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            data.get('utc'),
+            data.get('sampleinterval'),
+            data.get('temperature'),
+            data.get('humidity'),
+            data.get('pressure'),
+            data.get('irradiance'),
+            data.get('winddirectionsensor'),
+            data.get('raingaugecount'),
+            data.get('anemometercount')
+        ))
 
     def insert_magnetic_flux_data(self, data: Dict) -> None:
         """Insert magnetic flux data into the database."""
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-                INSERT INTO magnetic_flux_data (x, y, z)
-                VALUES (?, ?, ?)
-            """, (data.get('x'), data.get('y'), data.get('z')))
-            conn.commit()
+        self._write("INSERT INTO magnetic_flux_data (x, y, z) VALUES (?, ?, ?)",
+                    (data.get('x'), data.get('y'), data.get('z')))
 
     def get_latest_weather_data(self, limit: int = 100) -> List[Tuple]:
         """Get the latest weather data entries."""

@@ -10,14 +10,20 @@ User=david
 Group=david
 WorkingDirectory=/opt/weatherstation/src
 Environment="PATH=/opt/weatherstation/venv/bin:/usr/local/bin:/usr/bin"
-Environment="PYTHONPATH=/opt/weatherstation/venv/lib/python3.12/site-packages"
-ExecStart=/usr/local/bin/python3.12 /opt/weatherstation/src/main.py --daemon --silent --db /deepsink1/weatherstation/data/weather_data.db --log /opt/weatherstation/logs/weather_daemon.log --pid /opt/weatherstation/run/weather_daemon.pid
+# --client-id gives a persistent MQTT session (broker queues readings across restarts).
+# Never reuse this id in another process: it would steal the daemon's connection and queue.
+ExecStart=/opt/weatherstation/venv/bin/python -m station.daemon --silent \
+    --client-id weatherstation-daemon \
+    --db /deepsink1/weatherstation/data/weather_data.db \
+    --log /opt/weatherstation/logs/weather_daemon.log \
+    --pid /opt/weatherstation/run/weather_daemon.pid
 
 # Restart policy
 Restart=always
 RestartSec=10
-StartLimitBurst=5
-StartLimitIntervalSec=300
+# No StartLimit*: retry forever (e.g. broker down at boot). The old StartLimitBurst=5 /
+# StartLimitIntervalSec=300 sat in [Service], where systemd ignores them; in [Unit] they
+# would stop restarts for good after ~50 s of failures.
 
 # Logging
 StandardOutput=journal
@@ -30,7 +36,7 @@ NoNewPrivileges=true
 ReadWritePaths=/deepsink1/weatherstation/data /opt/weatherstation/logs /opt/weatherstation/run /opt/weatherstation/config
 
 # Resource limits
-MemoryLimit=500M
+MemoryMax=500M
 CPUQuota=50%
 
 # Kill the daemon gracefully
