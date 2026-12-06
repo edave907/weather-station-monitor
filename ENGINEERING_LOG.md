@@ -8,7 +8,27 @@ layout (e.g. `weather_gui_tk.py` is now `gui/app.py`); see the migration entry's
 
 ---
 
-## 2026-12-05 — Daemon hardening for production cut-over (code staged, not yet live)
+## 2026-12-06 — Production cut-over to `station.daemon`
+
+### Results
+
+| Check | Result |
+|---|---|
+| Process | PID 3260821, `/opt/weatherstation/venv/bin/python -m station.daemon --client-id weatherstation-daemon …`, active since 12:24:44 AKST, 0 restarts |
+| Session | `persistent=True, session_present=False` (first start with this id), subscribed QoS 1 |
+| Log | fresh `weather_daemon.log`, 11 lifecycle lines; `.log.1` (431 MB) no longer written |
+| Data | new weather and flux rows within 3 s; no gap > 7 s in `weather_data` 21:20–21:25 UTC, which spans the mosquitto restart and the daemon restart (5 s cadence), so no readings were lost |
+| Broker | `/etc/mosquitto/conf.d/weatherstation.conf` installed, mosquitto active |
+
+### Details
+- Installed `/etc/logrotate.d/weather-daemon` is identical to `deploy/daemon/logrotate-weather-daemon`
+  (daily, rotate 30, delaycompress, notifempty, postrotate SIGUSR1). With `.log` non-empty
+  again, the next daily run rotates it; the 431 MB `.log.1` shifts to `.log.2` and is compressed.
+- The old daemon (PID 1359, up since 2026-11-04) printed the legacy `main.py` "GTK not
+  available" banner on stop: harmless import-time noise from the retired code path.
+- Rollback unit kept at `/etc/systemd/system/weather-daemon.service.pre-cutover`.
+
+## 2026-12-05 — Daemon hardening for production cut-over
 
 ### Problem
 Preparing the cut-over of production to `python -m station.daemon` turned up four

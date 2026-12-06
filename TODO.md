@@ -9,20 +9,15 @@ Evidence for most items: `ENGINEERING_LOG.md` 2026-12-05 entries and
 
 ## Migration follow-ups — filed 2026-12-05
 
-- [ ] **Run the production cut-over (sudo).** Code `6388653` is staged in
-      `/opt/weatherstation/src/station/` and smoke-tested with the production venv. Remaining:
-      the root-only steps in `deploy/daemon/INSTALL.md` (record the logrotate config, install the
-      broker conf and restart mosquitto, install the unit, restart), then verify. After 24 h,
-      archive the old flat files in `/opt/weatherstation/src`.
+- [ ] **Cut-over cleanup (after 2026-12-07 12:30 AKST, 24 h soak).** Archive the old flat files in
+      `/opt/weatherstation/src` to `src-2025-11-16.tgz`; remove `weather-daemon.service.pre-cutover`
+      (commands in `deploy/daemon/INSTALL.md`). Confirm the first rotation happened (`.log.2.gz` = old 431 MB file).
 - [ ] Check other MQTT clients before relying on `queue_qos0_messages` (broker-wide; affects
       any `clean_session=false` client). Alternative: publish at QoS 1 in the ESP32 firmware.
 - [ ] **Centralise paths.** Calibration and config files are resolved relative to the cwd
       (`weather_station_calibration.json`, `config/...`), so tools must run from the repo root.
       `virtual_observatory/virtual_station_predictor.py` reads `../weather_station_calibration.json`,
       which never resolves from the root and silently falls back to built-in defaults.
-- [ ] **Logrotate config**: `/etc/logrotate.d/weather-daemon` is installed but root-only.
-      Compare it with `deploy/daemon/logrotate-weather-daemon` and decide on retention. The
-      417 MB `.log.1` is compressed on the first rotation after the cut-over.
 
 ## Daemon / ops — filed 2026-12-05
 
@@ -92,6 +87,7 @@ code run on the Tk main thread is flat. Not matplotlib, cache, or SQLite.
 
 ## Done
 
+- 2026-12-06 — Production cut-over to `python -m station.daemon` with persistent MQTT session; broker queues QoS 0. No readings lost. `6388653`
 - 2026-12-05 — Daemon: log rotation fix (WatchedFileHandler), per-message logs to DEBUG, persistent MQTT session (`--client-id`), retry on `database is locked`, no reconnect after SIGTERM, unit cleanup. Live after the cut-over. `6388653`
 - 2026-12-05 — Migrated to the standard project layout (domain packages; tools/tests/docs/deploy). `18770af`
 - 2026-12-05 — Isolated `.venv` from hashed lock; declared missing pandas/scikit-learn. `f8ca2a0`

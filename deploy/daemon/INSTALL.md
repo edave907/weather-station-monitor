@@ -12,8 +12,8 @@
 | PID | `/opt/weatherstation/run/weather_daemon.pid` |
 | Broker | `/etc/mosquitto/conf.d/weatherstation.conf` (source: `mosquitto-weatherstation.conf` here) |
 
-Until the cut-over below is done, production runs the 2025-11-16 flat copy
-(`/opt/weatherstation/src/main.py --daemon`).
+Cut-over from the 2025-11-16 flat copy (`main.py --daemon`) done 2026-12-06; the old
+files stay in `/opt/weatherstation/src` until the cleanup step below.
 
 ## Deploying code changes
 
@@ -25,7 +25,7 @@ cd /opt/weatherstation/src && timeout 20 /opt/weatherstation/venv/bin/python -m 
 sudo systemctl restart weather-daemon
 ```
 
-## Cut-over to `station.daemon` (one-time)
+## Cut-over to `station.daemon` (one-time, done 2026-12-06)
 
 Code is already staged (step 1 of "Deploying code changes"). As root:
 
@@ -84,7 +84,7 @@ sudo rm /etc/systemd/system/weather-daemon.service.pre-cutover
 
 ## Log rotation
 
-Installed config: `/etc/logrotate.d/weather-daemon` (root-only; reference copy
-`logrotate-weather-daemon` here). Since the cut-over the daemon uses `WatchedFileHandler`,
+Installed config: `/etc/logrotate.d/weather-daemon` (root-only; identical to
+`logrotate-weather-daemon` here, checked 2026-12-06). Since the cut-over the daemon uses `WatchedFileHandler`,
 which follows the rename by itself; the postrotate `SIGUSR1` is still handled (reopen in the
 main loop). Before the cut-over the reopen was broken and the daemon kept writing `.log.1`.
