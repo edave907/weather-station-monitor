@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Accelerated leak harness for weather_gui_tk.py.
 
-Usage: TM_FRAMES=0 xvfb-run -a venv/bin/python tools/gui_leak_harness.py --mode threaded --iters 500
+Usage: TM_FRAMES=0 xvfb-run -a .venv/bin/python tools/gui_leak_harness.py --mode threaded --iters 500
 (TM_FRAMES=N enables tracemalloc with N frames; FH=secs dumps stacks periodically.)
 
 Drives N refresh cycles at a fast cadence instead of every 30 s, sampling

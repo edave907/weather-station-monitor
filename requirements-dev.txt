@@ -1,0 +1,3 @@
+# Dev/test tools (unlocked). Runtime deps: requirements.lock
+pytest>=8
+py-spy>=0.4

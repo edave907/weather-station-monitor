@@ -5,7 +5,7 @@ After=graphical-session.target
 [Service]
 Type=simple
 WorkingDirectory=%h/projects/weatherstation
-ExecStart=%h/projects/weatherstation/venv/bin/python %h/projects/weatherstation/weather_gui_tk.py
+ExecStart=%h/projects/weatherstation/.venv/bin/python %h/projects/weatherstation/weather_gui_tk.py
 Restart=on-failure
 RestartSec=10s
 # Hard bound on leak growth (RCA 2026-05-12): OOM-kill -> on-failure restart
