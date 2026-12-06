@@ -1,21 +1,197 @@
-# Engineering Log
+# Engineering Log — Weather Station
 
-Dated record of significant work on the weather station project. Newest entries at the bottom.
-Open work items live in `TODO.md`.
+Significant work on this project, **newest at top**. Format: `## YYYY-MM-DD — Title`
+with Problem / Results / Details / Usage sections. Open work lives in `TODO.md`.
 
-## History before this log (from git)
+File paths in entries before the 2026-12-05 layout migration refer to the old flat
+layout (e.g. `weather_gui_tk.py` is now `gui/app.py`); see the migration entry's mapping.
 
-| Date | Commit | Summary |
+---
+
+## 2026-12-05 — Migration to standard project layout
+
+### Problem
+About 60 files sat at the repo root (code, docs, PDFs, scripts, plots), unlike the
+layout of the other recent projects (Diaspora_V2, expert_systems, promethius_manager).
+The venv silently used about 400 system packages (`include-system-site-packages = true`),
+which hid undeclared dependencies.
+
+### Results
+
+| Area | Before | After |
 |---|---|---|
-| 2025-10-03 | `1cf9049` | Initial commit: Weather Station Monitor (MQTT → SQLite → GUI) |
-| 2025-10-04 | `3d4cc36` | 3D magnetic flux visualization with 2D polar charts |
-| 2025-10-04 | `d99ffd0` | Performance optimizations; HMC5883L calibration integration |
-| 2025-11-16 | `a8696ab` | Deployment plan; USGS magnetic flux comparison |
-| 2025-11-16 | `31498f9` | Dev scripts pointed at production DB |
-| 2025-12-25 | `5c832ff` | GUI chart timezone bug fix (see `TIMEZONE_BUG_LESSONS_LEARNED.md`) |
-| 2026-01-08 | `3fb3d59` | Virtual observatory module, validation tests, deployment configs |
-| 2026-01-08 | `665233e` | Temperature (°F), Pressure (inHg) charts; PDF export |
-| 2026-05-12 | — | Incident: GUI at 100% CPU / 10.5 GB RSS after 16 days uptime; process killed. RCA filed (`RCA_2026-05-12_weather_gui_runaway_cpu_and_memory.md`), fix left open |
+| Runtime code | flat at root | `station/`, `gui/`, `magnetics/`, `virtual_observatory/` (run with `python -m`) |
+| Utilities | root scripts | `tools/` (Python), `scripts/` (shell) |
+| Tests | `test_components.py` script | `tests/` pytest: 4 unit tests pass, 1 opt-in integration test (live broker) passes |
+| Docs | ~20 root `.md` + PDFs | `docs/{plans,findings,runbooks,reference,papers,notes,archive}` |
+| Deploy | `systemd/`, `logrotate/`, `deploy/systemd-user/` | `deploy/daemon/` (+ `INSTALL.md`), `deploy/gui/` |
+| Legacy GTK stack | `main.py`, `weather_gui.py`, `run_gui.py`, `setup_gtk.sh` | `docs/archive/legacy/` |
+| Venv | `venv/` (system site-packages) | `.venv/` isolated, built with `--require-hashes` from `requirements.lock` |
+| Dependencies | pandas, scikit-learn undeclared | declared; `pandas>=2.0,<3` (code tested on 2.2.x) |
+| Root | ~60 tracked files | 9 tracked files + 10 dirs (plus gitignored `data/`, `output/`) |
+
+Commits: `f8ca2a0` (venv/deps), `18770af` (layout; 62 renames, so `git log --follow` works),
+plus this log/TODO reorder. Branch `migrate/standard-layout`; rollback point: tag `pre-migration`.
+
+**Verification:** all 17 package modules import; all 10 CLIs pass `python -m … --help`;
+`tools/` and `tests/` byte-compile; all shell scripts pass `bash -n`; `station.daemon`
+ran 15 s against a temp DB (3 weather + 3 flux rows, 0 errors); the GUI rendered headless
+under Xvfb against a snapshot.
+
+### Mapping (old → new)
+
+| Old | New |
+|---|---|
+| `database.py`, `mqtt_subscriber.py`, `weather_daemon.py` | `station/database.py`, `station/mqtt_subscriber.py`, `station/daemon.py` |
+| `weather_gui_tk.py`, `run_gui_tk.py` | `gui/app.py`, `gui/__main__.py` |
+| `magnetic_flux_3d_plotter.py`, `magnetic_flux_comparison_plotter.py`, `magnetic_coordinate_calibrator.py`, `usgs_magnetic_importer.py` | `magnetics/{flux_3d_plotter,comparison_plotter,coordinate_calibrator,usgs_importer}.py` |
+| `virtual_observatory_{plotter,polar_plotter}.py`, `create_/demo_virtual_observatory.py`, `example_fairbanks_alaska_virtual_observatory.py` | `virtual_observatory/{plotter,polar_plotter,create,demo,example_fairbanks}.py` |
+| `palmer_validation_test.py`, `palmer_validation_simple.py`, `scientific_validation_test.py` | `tools/palmer_validation.py`, `tools/palmer_validation_simple.py`, `tools/scientific_validation.py` |
+| `systemd/weather-daemon-production.service`, `logrotate/weather-daemon-production` | `deploy/daemon/weather-daemon.service`, `deploy/daemon/logrotate-weather-daemon` |
+
+### Details
+- **Production untouched.** `/opt/weatherstation` still runs its 2025-11-16 flat copy
+  (`main.py --daemon`). The equivalent entry point is now `python -m station.daemon` with the
+  same options; cut-over steps are in `deploy/daemon/INSTALL.md` and `TODO.md`.
+- `deploy/daemon/test_logrotate.sh` previously ran `main.py --daemon` with no `--db`.
+  Pointed at `station.daemon`, that would have started a second writer on the production DB,
+  so it now uses a `mktemp` DB.
+- `tests/conftest.py` patches `sqlite3.connect` to refuse the production DB path. This
+  is enforced by `tests/test_isolation.py`, because every module defaults to that path.
+- The GUI user units were re-linked in `~/.config/systemd/user/` to `deploy/gui/`
+  (still enabled, `ExecStart … -m gui`).
+- Ignored local clutter moved to `output/` (plots, CSV/PDF exports) and `data/` (dev DB,
+  sample MQTT data, stale dev log/pid). An empty `workspace/` dir was removed.
+- **Incident:** a pre-move baseline sweep imported `tools/gui_leak_harness.py`, which is a
+  script that runs on import, against the live DB at 16:50:01. One weather insert was
+  dropped (`database is locked`, total 27 today). Verification now byte-compiles `tools/`
+  instead, and the harness gained `--db` so it can run on a snapshot.
+- Old `venv/` is still on disk, unused; remove it once satisfied.
+
+### Usage
+```bash
+source .venv/bin/activate
+pytest [--run-integration]
+python -m gui
+python -m station.daemon --help
+python tools/db_metrics.py --snapshot /path/snap.db
+```
+
+## 2026-12-05 — One-time frozen backup of production DB to pCloud
+
+### Problem
+The production DB (14 months of data) had no backup of any kind. It was a single copy on the
+SMR disk `/dev/sdc`; the nightly local mirror covers only `~/projects` and lives on that same
+disk, and the offsite job covers only allow-listed project trees.
+
+### Results
+
+| Item | Value |
+|---|---|
+| Freeze method | `SIGSTOP`/`SIGCONT` on `weather-daemon` (PID 1359, runs as `david`; no sudo needed) |
+| Freeze window | 11:10:33.97 → 11:10:50.22 AKST (16.2 s), first attempt, no write in progress |
+| Readings lost | **0**. Four weather readings plus flux sent during the freeze were buffered by TCP (MQTT keepalive 60 s) and stored on resume (ids 6952778–6952781, `created_at` 20:10:50) |
+| Snapshot contents | weather_data through id 6952777, magnetic_flux_data through id 6952696, both 2026-12-05 20:10:30 UTC |
+| Verification | sha256 live == copy, `integrity_check` ok, `zstd -t` ok, decompressed sha256 == original, `rclone check` 0 differences |
+| Uncompressed | 1,386,127,360 B, sha256 `3c3b4146f39ed4433402e0ac0370ed9f469608a542fe4d200c31ac10eb33a465` |
+| Compressed (`zstd -19`) | 240,793,985 B (5.8×), sha256 `3bf555250397b9cd78b00eea707e9200bc0c572a71eac97c6379a722e4cf766b`; 121 s to compress |
+| Local copy | `~/backups/weatherstation/` (NVMe): `.db`, `.db.zst`, `SHA256SUMS` |
+| Offsite | `pcloud:db_backups/weatherstation/` (`.db.zst` + `SHA256SUMS`); 272 s to upload |
+
+### Details
+- Freeze procedure: (1) `SIGSTOP`; (2) abort and retry if `weather_data.db-journal` exists;
+  (3) open read-only with `timeout=0` and `BEGIN` to take a SHARED lock, proving no writer
+  holds the DB; (4) copy from a warm page cache (0.48 s); (5) verify; (6) `SIGCONT` via a
+  `trap`, so the daemon resumes even on failure. Stay well under ~90 s to avoid broker
+  keepalive disconnect.
+- The daemon subscribes with a non-persistent session (`mqtt.Client()` defaults, QoS 0).
+  A real stop/start would lose all readings for the downtime.
+- `pcloud:db_backups/` is not touched by the nightly `rclone sync` in `offsite-backup.sh`,
+  so this copy persists. Recurring DB backups are still open (TODO).
+
+### Usage
+```bash
+# Restore
+rclone copy pcloud:db_backups/weatherstation/weather_data.2026-12-05.frozen.db.zst .
+zstd -d weather_data.2026-12-05.frozen.db.zst && sha256sum -c SHA256SUMS
+```
+
+## 2026-12-05 — Production database audit
+
+### Problem
+Close review of the production DB (`/deepsink1/weatherstation/data/weather_data.db`):
+storage, coverage, and data quality per sensor. Snapshot taken 2026-12-05 19:47 UTC.
+
+### Results
+
+**Storage** (1322 MiB, 4 KiB pages, freelist 0, integrity `ok`, growth ≈ 3.1 MiB/day ≈ 1.1 GiB/yr)
+
+| Object | MiB | % of file |
+|---|---|---|
+| `weather_data` | 546 | 41 |
+| `magnetic_flux_data` | 252 | 19 |
+| `idx_weather_created` (TEXT) | 212 | 16 |
+| `idx_flux_created` (TEXT) | 212 | 16 |
+| `idx_weather_timestamp` | 98 | 7 |
+| `usgs_*` (Oct 2025 test import: BOU 1561 rows, CMO 1446 rows) | <1 | 0 |
+
+Indexes take 40% of the file. The two `created_at` TEXT indexes each cost as much as the
+whole flux table. `idx_weather_timestamp` is used by the magnetic calibrator, comparison
+plotter, and virtual observatory, so keep it.
+
+**Coverage** (server `created_at`; 2025-10-03 → 2026-12-05)
+
+| Metric | Value |
+|---|---|
+| Rows | weather 6,952,493 / flux 6,952,412 |
+| Cadence | 5.0 s median (`sample_interval` = 5000 ms, 88%) |
+| Gaps > 60 s | 76, totalling 619 h → **94.0% uptime** |
+| Largest gaps | 2025-10-16 +284 h, 2025-12-07 +204 h, 2025-11-10 +53 h, 2025-10-08 +25 h, 2026-01-28 +12 h |
+| Flux vs weather gaps | identical, so outages are system-wide (power/network/broker/daemon), not per-sensor |
+| Device reboots (counter resets) | 28 anemometer, 22 rain, roughly twice a month |
+| Spikes (consecutive Δt ≤ 10 s) | temperature 1, pressure 0, humidity 0; signals are clean |
+
+**Data-quality findings**
+
+| # | Finding | Extent | Evidence |
+|---|---|---|---|
+| 1 | **Device clock not set (epoch 1970)**: ESP32 boots without NTP and stamps seconds since boot, never resyncs | **811,012 rows (11.7%)** in 4 episodes: 2026-02-03→21, 05-12→15, 09-15→21, 10-29→11-19 | `timestamp` 80…1.5e6 increasing ~86400/day; `created_at` correct |
+| 2 | **Temperature sensor solar heating** | 282,779 rows > 45 °C (max 74.9 °C), only 17–00 UTC, Mar–Oct | mean irradiance 24.5k when T > 45 vs 2.9k overall; 23,110 of those rows have RH = 0 |
+| 3 | **Irradiance saturates** at 27306.25 (= 65535/2.4; light-sensor full scale, units ≈ lux) | 263,741 rows (3.8%), midday, Mar–Sep | night floor 0.833333 = 2/2.4 (2.8 M rows) |
+| 4 | **Humidity never exceeds 80%** (p99 73%) | 198 rows ≥ 79% | implausible outdoors in AK; possibly enclosure/heating (see #2) or calibration. Also a 3.8 h run of RH = 0.0 on 2026-06-04 |
+| 5 | **Wind direction is raw ADC (10-bit)**, not degrees | all rows; ~11 clusters (94/96, 194, 255, 300, 482, 625, 655, 819, 921, 984…) | GUI plots it as degrees with `ylim(0, 360)`, so most points fall off-chart |
+| 6 | **Magnetometer \|B\| ≈ 116 µT** (median, 9.174e-8 T/LSb) vs ~57 µT expected near CMO | all rows; no saturation (x 771…1278, y −623…−433, z −378…−246) | ≈2× high; check scale/gain, possible QMC5883L variant, or local steel/wiring |
+
+### Details
+
+- **Snapshot method.** The DB uses rollback-journal mode on an SMR disk (Seagate
+  ST8000AS0002) with ext3. A cold `cp` took 282 s (4.9 MB/s) and produced a torn copy,
+  because the daemon kept writing during the copy. Working method: warm the page cache,
+  then use the SQLite backup API in one step (`src.backup(dst, pages=-1)`) from a
+  `mode=ro` connection. That took 1.7 s, under the daemon's 5 s busy timeout, with no lock
+  errors.
+- **Lock errors.** The daemon logged 26 `database is locked` insert failures, all on
+  2026-12-05 10:20–10:32 while this session was querying the live DB and running the
+  GUI/harness. Zero in earlier logs. Those readings are lost: the subscriber logs and drops.
+- **Log rotation broken.** The daemon still writes to `weather_daemon.log.1` (417 MB since
+  2026-11-04); `weather_daemon.log` is empty. Logrotate renames the file but the daemon
+  keeps its old file handle, so it needs `copytruncate` or a reopen on SIGHUP. Every
+  message is logged at INFO.
+- **Deployment drift.** Production runs `/opt/weatherstation/src/main.py` (deployed
+  2025-11-16), not the repo. `database.py` and `mqtt_subscriber.py` differ from the repo
+  only in default DB paths.
+- First-pass metrics ordered by `timestamp` produced spurious spikes (575k temperature,
+  690k pressure) and counter resets (~370k), because the epoch-1970 rows sort first and the
+  later stretches overlap. All time-ordered metrics were redone by `id`/`created_at`.
+  Any code that orders or filters by `timestamp` is affected by finding #1.
+
+### Usage
+
+```bash
+# Safe consistent snapshot (no long lock on the live DB)
+cat /deepsink1/weatherstation/data/weather_data.db > /dev/null   # warm page cache
+python3 -c 'import sqlite3; s=sqlite3.connect("file:/deepsink1/weatherstation/data/weather_data.db?mode=ro",uri=True,timeout=10); s.backup(sqlite3.connect("/path/snap.db"),pages=-1)'
+```
 
 ## 2026-12-05 — Baseline cleanup, GUI systemd guard, GUI leak root cause
 
@@ -97,118 +273,16 @@ TM_FRAMES=10 ...   # add tracemalloc line-level growth report (much slower)
 venv/bin/py-spy dump --pid $(systemctl --user show -p MainPID --value weather_gui)
 ```
 
-## 2026-12-05 — Production database audit
+## History before this log (from git)
 
-### Problem
-Close review of the production DB (`/deepsink1/weatherstation/data/weather_data.db`):
-storage, coverage, and data quality per sensor. Snapshot taken 2026-12-05 19:47 UTC.
-
-### Results
-
-**Storage** (1322 MiB, 4 KiB pages, freelist 0, integrity `ok`, growth ≈ 3.1 MiB/day ≈ 1.1 GiB/yr)
-
-| Object | MiB | % of file |
+| Date | Commit | Summary |
 |---|---|---|
-| `weather_data` | 546 | 41 |
-| `magnetic_flux_data` | 252 | 19 |
-| `idx_weather_created` (TEXT) | 212 | 16 |
-| `idx_flux_created` (TEXT) | 212 | 16 |
-| `idx_weather_timestamp` | 98 | 7 |
-| `usgs_*` (Oct 2025 test import: BOU 1561 rows, CMO 1446 rows) | <1 | 0 |
-
-Indexes take 40% of the file. The two `created_at` TEXT indexes each cost as much as the
-whole flux table. `idx_weather_timestamp` is used by the magnetic calibrator, comparison
-plotter, and virtual observatory, so keep it.
-
-**Coverage** (server `created_at`; 2025-10-03 → 2026-12-05)
-
-| Metric | Value |
-|---|---|
-| Rows | weather 6,952,493 / flux 6,952,412 |
-| Cadence | 5.0 s median (`sample_interval` = 5000 ms, 88%) |
-| Gaps > 60 s | 76, totalling 619 h → **94.0% uptime** |
-| Largest gaps | 2025-10-16 +284 h, 2025-12-07 +204 h, 2025-11-10 +53 h, 2025-10-08 +25 h, 2026-01-28 +12 h |
-| Flux vs weather gaps | identical, so outages are system-wide (power/network/broker/daemon), not per-sensor |
-| Device reboots (counter resets) | 28 anemometer, 22 rain, roughly twice a month |
-| Spikes (consecutive Δt ≤ 10 s) | temperature 1, pressure 0, humidity 0; signals are clean |
-
-**Data-quality findings**
-
-| # | Finding | Extent | Evidence |
-|---|---|---|---|
-| 1 | **Device clock not set (epoch 1970)**: ESP32 boots without NTP and stamps seconds since boot, never resyncs | **811,012 rows (11.7%)** in 4 episodes: 2026-02-03→21, 05-12→15, 09-15→21, 10-29→11-19 | `timestamp` 80…1.5e6 increasing ~86400/day; `created_at` correct |
-| 2 | **Temperature sensor solar heating** | 282,779 rows > 45 °C (max 74.9 °C), only 17–00 UTC, Mar–Oct | mean irradiance 24.5k when T > 45 vs 2.9k overall; 23,110 of those rows have RH = 0 |
-| 3 | **Irradiance saturates** at 27306.25 (= 65535/2.4; light-sensor full scale, units ≈ lux) | 263,741 rows (3.8%), midday, Mar–Sep | night floor 0.833333 = 2/2.4 (2.8 M rows) |
-| 4 | **Humidity never exceeds 80%** (p99 73%) | 198 rows ≥ 79% | implausible outdoors in AK; possibly enclosure/heating (see #2) or calibration. Also a 3.8 h run of RH = 0.0 on 2026-06-04 |
-| 5 | **Wind direction is raw ADC (10-bit)**, not degrees | all rows; ~11 clusters (94/96, 194, 255, 300, 482, 625, 655, 819, 921, 984…) | GUI plots it as degrees with `ylim(0, 360)`, so most points fall off-chart |
-| 6 | **Magnetometer \|B\| ≈ 116 µT** (median, 9.174e-8 T/LSb) vs ~57 µT expected near CMO | all rows; no saturation (x 771…1278, y −623…−433, z −378…−246) | ≈2× high; check scale/gain, possible QMC5883L variant, or local steel/wiring |
-
-### Details
-
-- **Snapshot method.** The DB uses rollback-journal mode on an SMR disk (Seagate
-  ST8000AS0002) with ext3. A cold `cp` took 282 s (4.9 MB/s) and produced a torn copy,
-  because the daemon kept writing during the copy. Working method: warm the page cache,
-  then use the SQLite backup API in one step (`src.backup(dst, pages=-1)`) from a
-  `mode=ro` connection. That took 1.7 s, under the daemon's 5 s busy timeout, with no lock
-  errors.
-- **Lock errors.** The daemon logged 26 `database is locked` insert failures, all on
-  2026-12-05 10:20–10:32 while this session was querying the live DB and running the
-  GUI/harness. Zero in earlier logs. Those readings are lost: the subscriber logs and drops.
-- **Log rotation broken.** The daemon still writes to `weather_daemon.log.1` (417 MB since
-  2026-11-04); `weather_daemon.log` is empty. Logrotate renames the file but the daemon
-  keeps its old file handle, so it needs `copytruncate` or a reopen on SIGHUP. Every
-  message is logged at INFO.
-- **Deployment drift.** Production runs `/opt/weatherstation/src/main.py` (deployed
-  2025-11-16), not the repo. `database.py` and `mqtt_subscriber.py` differ from the repo
-  only in default DB paths.
-- First-pass metrics ordered by `timestamp` produced spurious spikes (575k temperature,
-  690k pressure) and counter resets (~370k), because the epoch-1970 rows sort first and the
-  later stretches overlap. All time-ordered metrics were redone by `id`/`created_at`.
-  Any code that orders or filters by `timestamp` is affected by finding #1.
-
-### Usage
-
-```bash
-# Safe consistent snapshot (no long lock on the live DB)
-cat /deepsink1/weatherstation/data/weather_data.db > /dev/null   # warm page cache
-python3 -c 'import sqlite3; s=sqlite3.connect("file:/deepsink1/weatherstation/data/weather_data.db?mode=ro",uri=True,timeout=10); s.backup(sqlite3.connect("/path/snap.db"),pages=-1)'
-```
-
-## 2026-12-05 — One-time frozen backup of production DB to pCloud
-
-### Problem
-The production DB (14 months of data) had no backup of any kind. It was a single copy on the
-SMR disk `/dev/sdc`; the nightly local mirror covers only `~/projects` and lives on that same
-disk, and the offsite job covers only allow-listed project trees.
-
-### Results
-
-| Item | Value |
-|---|---|
-| Freeze method | `SIGSTOP`/`SIGCONT` on `weather-daemon` (PID 1359, runs as `david`; no sudo needed) |
-| Freeze window | 11:10:33.97 → 11:10:50.22 AKST (16.2 s), first attempt, no write in progress |
-| Readings lost | **0**. Four weather readings plus flux sent during the freeze were buffered by TCP (MQTT keepalive 60 s) and stored on resume (ids 6952778–6952781, `created_at` 20:10:50) |
-| Snapshot contents | weather_data through id 6952777, magnetic_flux_data through id 6952696, both 2026-12-05 20:10:30 UTC |
-| Verification | sha256 live == copy, `integrity_check` ok, `zstd -t` ok, decompressed sha256 == original, `rclone check` 0 differences |
-| Uncompressed | 1,386,127,360 B, sha256 `3c3b4146f39ed4433402e0ac0370ed9f469608a542fe4d200c31ac10eb33a465` |
-| Compressed (`zstd -19`) | 240,793,985 B (5.8×), sha256 `3bf555250397b9cd78b00eea707e9200bc0c572a71eac97c6379a722e4cf766b`; 121 s to compress |
-| Local copy | `~/backups/weatherstation/` (NVMe): `.db`, `.db.zst`, `SHA256SUMS` |
-| Offsite | `pcloud:db_backups/weatherstation/` (`.db.zst` + `SHA256SUMS`); 272 s to upload |
-
-### Details
-- Freeze procedure: (1) `SIGSTOP`; (2) abort and retry if `weather_data.db-journal` exists;
-  (3) open read-only with `timeout=0` and `BEGIN` to take a SHARED lock, proving no writer
-  holds the DB; (4) copy from a warm page cache (0.48 s); (5) verify; (6) `SIGCONT` via a
-  `trap`, so the daemon resumes even on failure. Stay well under ~90 s to avoid broker
-  keepalive disconnect.
-- The daemon subscribes with a non-persistent session (`mqtt.Client()` defaults, QoS 0).
-  A real stop/start would lose all readings for the downtime.
-- `pcloud:db_backups/` is not touched by the nightly `rclone sync` in `offsite-backup.sh`,
-  so this copy persists. Recurring DB backups are still open (TODO).
-
-### Usage
-```bash
-# Restore
-rclone copy pcloud:db_backups/weatherstation/weather_data.2026-12-05.frozen.db.zst .
-zstd -d weather_data.2026-12-05.frozen.db.zst && sha256sum -c SHA256SUMS
-```
+| 2025-10-03 | `1cf9049` | Initial commit: Weather Station Monitor (MQTT → SQLite → GUI) |
+| 2025-10-04 | `3d4cc36` | 3D magnetic flux visualization with 2D polar charts |
+| 2025-10-04 | `d99ffd0` | Performance optimizations; HMC5883L calibration integration |
+| 2025-11-16 | `a8696ab` | Deployment plan; USGS magnetic flux comparison |
+| 2025-11-16 | `31498f9` | Dev scripts pointed at production DB |
+| 2025-12-25 | `5c832ff` | GUI chart timezone bug fix (see `TIMEZONE_BUG_LESSONS_LEARNED.md`) |
+| 2026-01-08 | `3fb3d59` | Virtual observatory module, validation tests, deployment configs |
+| 2026-01-08 | `665233e` | Temperature (°F), Pressure (inHg) charts; PDF export |
+| 2026-05-12 | — | Incident: GUI at 100% CPU / 10.5 GB RSS after 16 days uptime; process killed. RCA filed (`RCA_2026-05-12_weather_gui_runaway_cpu_and_memory.md`), fix left open |
