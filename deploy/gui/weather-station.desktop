@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Weather Station
+GenericName=Weather Station Monitor
+Comment=Weather and magnetometer charts from the backacres weather station
+Exec=/home/david/projects/weatherstation/scripts/gui-launch.sh
+Icon=weather-few-clouds
+Terminal=false
+Categories=Science;
+Keywords=weather;magnetometer;sensors;mqtt;
+StartupNotify=false

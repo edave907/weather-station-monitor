@@ -49,6 +49,16 @@ pytest --run-integration                             # + live MQTT broker test
 
 Managed as a systemd user service (`deploy/gui/`): `systemctl --user start weather_gui`.
 
+Desktop/menu launcher (XFCE, *Science* menu): `deploy/gui/weather-station.desktop` runs
+`scripts/gui-launch.sh`, which starts the service or raises the window if it is already open.
+Install:
+
+```bash
+for d in ~/.local/share/applications ~/Desktop; do install -m755 deploy/gui/weather-station.desktop $d/; done
+gio set -t string ~/Desktop/weather-station.desktop metadata::xfce-exe-checksum \
+    "$(sha256sum ~/Desktop/weather-station.desktop | cut -d' ' -f1)"   # mark trusted in xfdesktop
+```
+
 ## Historical Data Analysis
 
 The Tkinter GUI includes powerful date range selection for viewing historical data with **performance optimizations**:
