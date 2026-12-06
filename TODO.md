@@ -9,29 +9,25 @@ Evidence for most items: `ENGINEERING_LOG.md` 2026-12-05 entries and
 
 ## Migration follow-ups — filed 2026-12-05
 
-- [ ] **Production cut-over to the package layout.** `/opt/weatherstation/src` is still the
-      2025-11-16 flat copy running `main.py --daemon`. Steps in `deploy/daemon/INSTALL.md`.
-      Write `deploy/daemon/deploy.sh` (rsync `station/` → `/opt`, update `ExecStart` to
-      `python -m station.daemon`) and run it during a planned restart.
+- [ ] **Run the production cut-over (sudo).** Code `6388653` is staged in
+      `/opt/weatherstation/src/station/` and smoke-tested with the production venv. Remaining:
+      the root-only steps in `deploy/daemon/INSTALL.md` (record the logrotate config, install the
+      broker conf and restart mosquitto, install the unit, restart), then verify. After 24 h,
+      archive the old flat files in `/opt/weatherstation/src`.
+- [ ] Check other MQTT clients before relying on `queue_qos0_messages` (broker-wide; affects
+      any `clean_session=false` client). Alternative: publish at QoS 1 in the ESP32 firmware.
 - [ ] **Centralise paths.** Calibration and config files are resolved relative to the cwd
       (`weather_station_calibration.json`, `config/...`), so tools must run from the repo root.
       `virtual_observatory/virtual_station_predictor.py` reads `../weather_station_calibration.json`,
       which never resolves from the root and silently falls back to built-in defaults.
-- [ ] **Logrotate is not installed.** No `/etc/logrotate.d/weather*` exists; who rotated
-      `weather_daemon.log` → `.log.1` on 2026-11-05 is unknown. The daemon has a SIGUSR1
-      reopen handler (`station/daemon.py:50`), but nothing sends it, so it keeps writing
-      `.log.1` (417 MB). Install `deploy/daemon/logrotate-weather-daemon` and verify with
-      `test_logrotate.sh`.
+- [ ] **Logrotate config**: `/etc/logrotate.d/weather-daemon` is installed but root-only.
+      Compare it with `deploy/daemon/logrotate-weather-daemon` and decide on retention. The
+      417 MB `.log.1` is compressed on the first rotation after the cut-over.
 
 ## Daemon / ops — filed 2026-12-05
 
 - [ ] **Recurring DB backup.** A one-time copy exists at `pcloud:db_backups/weatherstation/`.
       Automate nightly or weekly: SIGSTOP freeze or warm-cache backup-API snapshot, then zstd and upload.
-- [ ] **MQTT persistent session** (fixed client_id, `clean_session=False`, QoS 1) so daemon
-      restarts don't drop readings.
-- [ ] **Retry on `database is locked`** instead of dropping the reading. 27 readings lost on
-      2026-12-05, all caused by reads of the live DB during investigation.
-- [ ] Lower per-message logging from INFO to DEBUG (417 MB/month).
 - [ ] Storage: `created_at` TEXT indexes are 212 MiB each (40% of file is indexes).
       Consider querying by integer `timestamp` once the 1970 rows are backfilled.
 
@@ -96,6 +92,7 @@ code run on the Tk main thread is flat. Not matplotlib, cache, or SQLite.
 
 ## Done
 
+- 2026-12-05 — Daemon: log rotation fix (WatchedFileHandler), per-message logs to DEBUG, persistent MQTT session (`--client-id`), retry on `database is locked`, no reconnect after SIGTERM, unit cleanup. Live after the cut-over. `6388653`
 - 2026-12-05 — Migrated to the standard project layout (domain packages; tools/tests/docs/deploy). `18770af`
 - 2026-12-05 — Isolated `.venv` from hashed lock; declared missing pandas/scikit-learn. `f8ca2a0`
 - 2026-12-05 — One-time frozen DB backup to `pcloud:db_backups/weatherstation/`; GitHub push + `pre-migration` tag. `bfedc9f`

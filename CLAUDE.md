@@ -58,6 +58,8 @@ mosquitto_sub -v -t 'backacres/house/weatherstation/#'
 - For analysis, take a snapshot: warm the page cache, then `sqlite3` backup API in one step
   (`tools/db_metrics.py --snapshot`). Never `cp` the live file (torn copy).
 - Never start a second `station.daemon` on the production DB; always pass `--db` to a scratch file.
+- Never use MQTT client id `weatherstation-daemon` outside production: it would take over the
+  daemon's persistent session and its queued readings. Omit `--client-id` (random, clean session).
 - Do not import `tools/` scripts to "check" them (they run on import); use `py_compile`.
 - Freezing the daemon (`kill -STOP`/`-CONT`, runs as `david`) for <60 s loses no readings
   (TCP buffers them within the MQTT keepalive); `systemctl stop` loses every reading while down.

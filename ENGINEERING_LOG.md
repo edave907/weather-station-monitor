@@ -8,6 +8,56 @@ layout (e.g. `weather_gui_tk.py` is now `gui/app.py`); see the migration entry's
 
 ---
 
+## 2026-12-05 — Daemon hardening for production cut-over (code staged, not yet live)
+
+### Problem
+Preparing the cut-over of production to `python -m station.daemon` turned up four
+problems in the ingest path, all present in the deployed 2025-11-16 code:
+1. **Log rotation silently broken.** `/etc/logrotate.d/weather-daemon` *is* installed
+   (root-only; earlier TODO said it wasn't). On 2026-11-05 logrotate renamed the log and
+   sent SIGUSR1; the daemon logged "Log file reopened successfully" but kept writing the
+   renamed `.log.1` (417 MB now). The handler cleared `self.logger.handlers` (empty: the
+   file handler is on the root logger) and re-called `logging.basicConfig()`, a no-op
+   once root has handlers. The new `.log` stays empty, so `notifempty` blocks every later
+   rotation.
+2. **Log volume**: three INFO lines per weather message, two per flux message.
+3. **Restarts lose readings**: random client id + clean session; the ESP32 publishes QoS 0.
+4. **`database is locked` drops readings**: one 5 s attempt, then the reading is lost.
+
+### Results
+
+| Change | File | Verified by |
+|---|---|---|
+| Root logger via `WatchedFileHandler` + `basicConfig(force=True)`; SIGUSR1 sets a flag, main loop reopens | `station/daemon.py` | `test_log_follows_rotation`, `test_sigusr1_reopen_replaces_handlers`; live rename during smoke run |
+| Per-message lines INFO → DEBUG (`-v` restores them); `--verbose` now works (basicConfig used to reset the level to INFO) | `station/daemon.py`, `mqtt_subscriber.py` | `test_per_message_logs_are_debug`; smoke run: 21 lines/20 s, all lifecycle/stats |
+| `--client-id` → persistent session (`clean_session=False`), subscribe QoS 1; default stays random id + clean session | `station/mqtt_subscriber.py`, `daemon.py` | integration `test_persistent_session_queues_while_offline`; smoke run `session_present=True` on 2nd start |
+| Insert retry: `timeout=10`, 3 attempts, 1 s/2 s backoff (worst case ~33 s, inside the 90 s MQTT keepalive limit); connections closed; counters in 5-min stats line | `station/database.py` | `test_insert_retries_through_lock`, `test_insert_gives_up_after_retries` |
+| Shutdown no longer reconnects after SIGTERM (main loop ran one more reconnect check) | `station/daemon.py` | smoke run: no "attempting to reconnect" after stop |
+| paho callbacks moved to `CallbackAPIVersion.VERSION2` (VERSION1 is deprecated) | `station/mqtt_subscriber.py` | all of the above |
+| Unit: `-m station.daemon` via venv python, no `PYTHONPATH`; `MemoryLimit`→`MemoryMax`; dropped `StartLimit*` (ignored in `[Service]`; in `[Unit]` they would stop restarts after ~50 s of failures) | `deploy/daemon/weather-daemon.service` | `systemd-analyze verify` clean |
+| Broker: `queue_qos0_messages true`, `max_queued_messages 5000` (~3.5 h) | `deploy/daemon/mosquitto-weatherstation.conf` | not installed yet (needs sudo) |
+
+pytest: 12 passed (with `--run-integration`).
+
+### Details
+- ESP32 QoS measured with `mosquitto_sub -q 1 -F '%q'`: delivered QoS 0 at subscription
+  QoS 1, so the publisher uses QoS 0. Mosquitto does not queue QoS 0 for offline
+  persistent sessions by default, hence the broker setting. Alternative: QoS 1 in firmware.
+- `queue_qos0_messages` is broker-wide (any `clean_session=false` client). Other clients'
+  session flags could not be checked (`/var/log/mosquitto` is root-only).
+- The fixed id `weatherstation-daemon` must be used by exactly one process. A second
+  process with that id kicks the daemon off and receives its queued messages. Tests and
+  smoke runs use unique ids and purge their sessions afterwards.
+- The cut-over restart itself still loses readings (the old daemon has no persistent
+  session); restarts after it should not.
+- Code is staged at `/opt/weatherstation/src/station/` alongside the old flat files;
+  production still runs `main.py --daemon` (PID 1359) until the unit is swapped.
+
+### Usage
+See `deploy/daemon/INSTALL.md` (cut-over, verify, rollback).
+
+---
+
 ## 2026-12-05 — Migration to standard project layout
 
 ### Problem

@@ -74,6 +74,10 @@ python -m station.daemon --help
 python -m station.daemon --db /tmp/test.db --log /tmp/d.log --pid /tmp/d.pid
 ```
 
+`--client-id NAME` turns on a persistent MQTT session, so the broker queues readings while
+the daemon is down. Production uses `weatherstation-daemon`; never reuse that id elsewhere.
+Per-message log lines are DEBUG (`-v` to see them).
+
 **Production** runs as the system service `weather-daemon` from a deployed copy in
 `/opt/weatherstation` (see `deploy/daemon/INSTALL.md`):
 
@@ -89,7 +93,8 @@ tail -f /opt/weatherstation/logs/weather_daemon.log
 - **Automatic Reconnection**: Handles MQTT connection failures
 - **Statistics Logging**: Periodic status reports every 5 minutes
 - **Graceful Shutdown**: Proper cleanup on SIGTERM/SIGINT
-- **Log Rotation**: reopens its log on SIGUSR1 (`deploy/daemon/README-logrotate.md`)
+- **Log Rotation**: follows logrotate's rename automatically (WatchedFileHandler); SIGUSR1 also reopens
+- **Lock retry**: inserts retry for ~30 s when a reader holds the DB lock
 - **PID Management**: Creates PID file for process management
 
 ## Data Sources
