@@ -38,6 +38,35 @@ the same chart code run on the Tk main thread is flat. Not matplotlib, cache, or
 - [ ] Consider `PRAGMA journal_mode=WAL` on the production DB (currently `delete`).
       Persistent change affecting weather-daemon; creates `-wal`/`-shm` sidecars.
 
+## Data quality (from DB audit, ENGINEERING_LOG.md 2026-12-05)
+
+- [ ] **ESP32 NTP:** retry SNTP after boot / refuse to publish until synced. 811k rows
+      (11.7%) carry epoch-1970 `timestamp`. Backfill option: for those rows set
+      `timestamp = strftime('%s', created_at)` (server time is correct, ~±5 s).
+- [ ] **Temperature radiation shield:** readings to 74.9 °C under sun (283k rows > 45 °C).
+      Consider flagging or excluding T > 45 °C when irradiance is high.
+- [ ] **Irradiance range:** saturates at 27306.25 (sensor full scale). Lower the
+      sensor's measurement-time/gain setting. Confirm units (lux?) and label the GUI.
+- [ ] **Humidity:** never > 80% outdoors; check sensor placement/calibration.
+- [ ] **Wind direction:** raw ADC values; map clusters to 16 compass points (firmware or
+      GUI). The GUI currently plots raw values as degrees with ylim 0–360.
+- [ ] **Magnetometer scale:** |B| ≈ 116 µT vs ~57 µT expected; verify chip/gain/scale
+      against CMO.
+
+## Daemon / ops
+
+- [ ] **Recurring DB backup.** A one-time copy exists at `pcloud:db_backups/weatherstation/` (2026-12-05).
+      Automate nightly or weekly using the SIGSTOP freeze or a warm-cache backup-API snapshot, then zstd and upload.
+- [ ] MQTT: use a persistent session (fixed client_id, `clean_session=False`, QoS 1) so restarts do not drop readings.
+
+- [ ] Fix log rotation: the daemon writes to `weather_daemon.log.1` after rotation
+      (`copytruncate` or reopen on SIGHUP); lower per-message logging from INFO to DEBUG.
+- [ ] On insert failure (`database is locked`), retry instead of dropping the reading.
+- [ ] Production runs a 2025-11-16 copy at `/opt/weatherstation/src`; define a deploy step
+      from the repo.
+- [ ] Storage: `created_at` TEXT indexes are 212 MiB each (40% of file is indexes).
+      Consider querying by integer `timestamp` once the 1970 rows are backfilled.
+
 ## GUI service management (deploy/systemd-user/)
 
 - [ ] Decide: always-on vs on-demand. Currently `weather_gui.service` is enabled
